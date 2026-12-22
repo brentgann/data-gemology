@@ -16,7 +16,7 @@ The gemology workflow runs: read-the-rough → look-for-inclusions → spot-the-
 ## The rules
 
 - **Compute, don't eyeball.** Every number on the page comes from a calculation you can point to. Rounding happens once, at the end.
-- **Show n.** The chart carries its n and date range on its face, not only in the notes.
+- **Show n.** The chart carries its n and date range on its face, not only in the notes. When rows aren't independent (several per game, event, or player), n shows both counts: "388 events (7,325 rows)."
 - **Empty stays empty.** Missing periods show as gaps, not as zeros or interpolated lines.
 - **Say every filter.** If the chart excludes anything (a region, a test account, a period), the exclusion is on the chart.
 - **No silent changes.** If a number differs from one the reader has seen before, say why next to it.
@@ -52,7 +52,7 @@ Honest axes:
 - Two series on two different y-axes almost always mislead. Use two charts.
 - Percentages say what they're a percent of, in the axis title.
 
-On the chart, in small text near the title: n, the date range, the source, and any filter.
+On the chart, in small text near the title: n, the date range, the source, and any filter. Give n as independent units and rows when they differ ("388 events, 7,325 rows"), so nobody reads 7,325 as the amount of evidence.
 
 ## Step 3: Put the caveats beside the chart
 
@@ -61,8 +61,10 @@ Caveats go next to the chart, not in a footnote on a later page. Two or three, e
 - "Three regions are missing September data and are left out of the trend."
 - "Holds within each customer segment (checked with recut-the-facets)."
 - "Survey responses: 412 of 2,300 customers, self-selected."
+- "League rounds score every player as MA1, so the division comparison uses tournament rounds only."
+- "Player ratings are as of today, not the day of the round, so the trend in rating gap isn't used."
 
-Pull them from the `grading-report` when one exists, starting with anything graded below the top of its scale. If a check wasn't run, that's a caveat too: "Not yet checked by segment."
+Pull them from the `grading-report` when one exists, starting with anything graded below the top of its scale. A slicer that means something different for some rows, or a column holding today's value instead of the value at the time, always gets a caveat when the finding touches it, like the last two examples above. If a check wasn't run, that's a caveat too: "Not yet checked by segment."
 
 ## Step 4: Write the audience versions
 

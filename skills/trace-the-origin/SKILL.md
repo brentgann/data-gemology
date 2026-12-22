@@ -1,6 +1,6 @@
 ---
 name: trace-the-origin
-description: "Data gemology. Work out where a dataset came from and how it was made: the source system, who collected it and how, what it can't see, and every change over its life (a new tracking tag, a migrated system, a redesigned form, a changed definition). Scans the data for the marks those changes leave: columns that start or stop being filled, category values that appear or vanish, and abrupt steps in volume, blanks, or levels. Lines them up with known change dates, then reads file metadata, data dictionaries, and the git history of the data or the query. Ends with an origin note. Use on any dataset you didn't collect yourself, when a trend has a suspicious break, before comparing periods, or when nobody can say how the numbers are produced. Triggers on 'trace the origin', 'where did this data come from', 'how was this collected', 'provenance', 'lineage', 'did tracking change', 'why does the data jump in March', 'is this comparable over time', 'what changed in the pipeline'. Not for deliberate processing like smoothing or capping (use disclose-the-treatments) or for finding change points as an analysis result (use cleave-the-stone)."
+description: "Data gemology. Work out where a dataset came from and how it was made: the source system, who collected it and how, what it can't see, and every change over its life (a new tracking tag, a migrated system, a redesigned form, a changed definition). Scans the data for the marks those changes leave: columns that start or stop being filled, category values that appear or vanish, zeros standing in for 'not recorded' in some years, and abrupt steps in volume, blanks, or levels. Lines them up with known change dates, then reads file metadata, data dictionaries, and the git history of the data or the query. Ends with an origin note. Use on any dataset you didn't collect yourself, when a trend has a suspicious break, before comparing periods, or when nobody can say how the numbers are produced. Triggers on 'trace the origin', 'where did this data come from', 'how was this collected', 'provenance', 'lineage', 'did tracking change', 'why does the data jump in March', 'why is attendance zero for those years', 'is this comparable over time', 'what changed in the pipeline'. Not for deliberate processing like smoothing or capping (use disclose-the-treatments) or for finding change points as an analysis result (use cleave-the-stone)."
 ---
 
 # Trace the Origin
@@ -29,19 +29,32 @@ Earlier stages feed this one. A sentinel from `spot-the-synthetic` or a treatmen
 ```bash
 python3 -I scripts/origin_scan.py data.csv --time created_at
 python3 -I scripts/origin_scan.py data.csv --time date --period week
+python3 -I scripts/origin_scan.py games.csv --time season_start --period year
 python3 -I scripts/origin_scan.py data.csv --time date --mark 2026-03-01 --mark 2026-07-15
 ```
 
-The script path is relative to this skill's directory. It uses only the Python standard library. `--period` is day, week, month (default), or quarter. Partial first and last periods are labeled and left out of the volume check.
+The script path is relative to this skill's directory. It uses the Python standard library and the plugin's shared `lib/gemcore.py`. `--period` is day, week, month (default), quarter, or year. Use year for anything that runs by season. Partial first and last periods are labeled and left out of the volume check.
+
+The end of a file looks like a change when it isn't one, so the script treats the edges with care:
+
+- **Scheduled rows.** Rows dated after today are counted once at the top as scheduled and left out of every check. Pass `--asof YYYY-MM-DD` to set today, so the result doesn't change with the day it runs.
+- **Thin edge periods.** A first or last period holding under a quarter of a column's typical values (six bowl games in January) is left out of that column's step checks.
+- **Values that haven't ended.** A value, or a whole column, only counts as gone once it's been absent for longer than 1.5 times its own longest gap. An offseason, or an event held once a year, doesn't read as an ending.
+
+The script gives every column a role first and prints the roles at the top; fix a wrong one with `--roles col=role`. The role decides which checks run on it.
 
 It reports:
 
 - **Rows per period**, as text bars, and any step in volume.
 - **Columns that start or stop being filled.** A column blank until a date usually means a field or tag was added then; one blank after a date means it was dropped.
-- **Category values that first appear or last appear** after the start or before the end: a new source code, a retired product, a new region.
-- **Steps in the blank rate or the mean** of a column.
+- **Category values that first appear or last appear** after the start or before the end: a new source code, a retired product, a new region. A category with more than `--max-levels` values (50 by default) still gets this check for its values with enough rows (1% of rows, capped at 200), most recent first, so a conference that folds isn't hidden under "steady". It also gets a churn summary: how many distinct values show up per 100 rows in each period, and any step in that. Year-like columns are skipped, since a new season every year is expected. A column counts as year-like by its values (2024, 2024-25), not its name, so `seasonType` with regular and postseason gets checked.
+- **Zero standing in for "not recorded."** For counts and measures, periods where 0 is half or more of the values while it's rare elsewhere, with the share in each and the period it comes back. Attendance at 0 for three whole seasons is a field nobody filled in, not three seasons of empty stadiums. Those zeros are left out of the level check.
+- **Steps in the blank rate or the mean** of a column, up to three per column, so a second shift years after the first still shows. Whole-number categories like holes or par get the level check too. A share (a blank rate, a true/false column) has to move at least 5 points to count. With a period finer than a year, the mean is also checked by year, because a season inside each year (bowl games in Q1, a winter lull) can make the typical jump so large that a real shift never clears it. A yearly step the finer view missed is labeled "seen by year".
+- **Steps in an ID's length**, which usually means a new numbering scheme or a new source.
 
-A step is one jump at least 5 times the typical period-to-period jump that also clears 4 standard errors and holds for the following periods. A jump that doesn't hold is reported as a spike. A series that wanders a lot, like a price, can still trip it; check the bars before calling it a change in production.
+A step is a jump at least 5 times the typical period-to-period jump that also clears 4 standard errors and holds for the following periods. A jump that doesn't hold is reported as a spike. A series that wanders a lot, like a price, can still trip it; check the bars before calling it a change in production. A level step can also come from new kinds of rows arriving, like smaller venues joining the data, so check it against new category values in the same period.
+
+A column is only listed as steady if its checks ran. Anything the script couldn't analyze (free text, a date column's values, a year-like category) is listed under Skipped with the reason.
 
 With `--mark`, every known change date gets a before-and-after table across all columns. Use it for dates the user already knows about: a launch, a migration, a vendor switch, a form redesign.
 

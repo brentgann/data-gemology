@@ -13,7 +13,7 @@ The main thing it guards against is Simpson's Paradox: a comparison that holds i
 
 These are well documented, and each one shows a different shape. Use them when explaining a finding to the user or to whoever they're presenting to.
 
-**Kidney stones (Charig et al., BMJ, 1986).** PCNL succeeded 83% of the time (289/350) vs. 78% for open surgery (273/350). But open surgery did better for small stones (93% vs. 87%) and for large stones (73% vs. 69%). Doctors gave open surgery to the hard cases: 263 of its 350 were large stones, compared with 80 of 350 for PCNL. Stone size drove both the choice of treatment and the outcome.
+**Kidney stones (Charig et al., BMJ, 1986).** PCNL succeeded 83% of the time (289/350) vs. 78% for open surgery (273/350). But open surgery did better for small stones (93% vs. 87%) and for large stones (73% vs. 69%). Doctors gave open surgery to the hard cases: 263 of its 350 were large stones, compared with 80 of 350 for PCNL. Stone size drove both the choice of treatment and the outcome. One caution: at 350 patients a side, none of these gaps is bigger than its own noise, so the scan reports the published counts as "within noise" pointing the other way. The same rates at 10 times the counts come out as a real REVERSAL. The shape is the lesson; the size of the sample decides whether you can claim it.
 
 **UC Berkeley admissions, fall 1973 (Bickel, Hammel, and O'Connell, Science, 1975).** About 44% of men and 35% of women who applied to graduate school were admitted. Department by department, the gap mostly disappeared, and several departments admitted women at higher rates. Women applied in greater numbers to departments that rejected most applicants. The bias question moved from admissions to which departments were hard to get into.
 
@@ -24,8 +24,10 @@ The business version is a mix shift: average order value drops while every custo
 ## The rules
 
 - **Say every recut.** Filters, bins, exclusions, and the definition of each slice go on screen next to the result. A recut nobody can see is how results get tortured.
-- **Show n everywhere.** Every rate or mean in a slice shows its count. A reversal inside a slice of 12 is noise until proven otherwise. The script skips group-in-slice cells under 20 by default (`--min-n`).
-- **Expect some flips by chance.** Try 15 slicers and one will flip somewhere. A finding worth reporting is one that flips across most of a slicer's levels, or on a slicer with a clear story behind it.
+- **Show n everywhere, in independent units.** Every rate or mean in a slice shows its count. When rows come in bunches (rounds in an event, plays in a game, visits by one customer), pass `--cluster` so n shows clusters and rows ("82 rows, 3 events") and the intervals resample whole clusters. Eighty-two windy rows from 3 events is 3 observations of the weather, not 82. The script marks cells under 20 rows (`--min-n`), or under 5 clusters (`--min-units`), as too thin.
+- **A flip has to be bigger than noise.** A slice is FLIPPED only when its gap points the other way from the aggregate and its bootstrap interval excludes zero and the gap is at least `--min-effect` (default: 2 points for rates, a tenth of a standard deviation for means). A 0.04-stroke gap pointing the other way is "within noise", not a flip.
+- **One slice never makes a reversal.** A slicer shows REVERSAL only when the aggregate gap is real and most of its comparable slices flip, with at least two comparable slices. Try 15 slicers and one will flip somewhere by chance.
+- **The slicer has to mean the same thing for every row.** If one group fills a column differently from the other, slicing by it compares different things. In the Majette disc golf data, league rounds score every player as MA1, so "division = MA1" means "the division" in tournaments and "everyone" in league play. A within-MA1 comparison of tournament vs. league isn't like for like. Before trusting a slice, ask how each group's rows got that value.
 - **The sliced answer isn't automatically the right one.** See "Which level answers the question" below. Don't declare a winner without that step.
 - **Compute everything.** Use the script or code. Never estimate a rate in a slice.
 
@@ -49,9 +51,44 @@ python3 scripts/simpson_scan.py totals.csv --group treatment --outcome success -
 python3 scripts/simpson_scan.py orders.csv --group period --outcome order_value --slice segment --min-n 50
 ```
 
-The script path is relative to this skill's directory. For each slicer it prints the comparison inside every level, marks `same order`, `FLIPPED`, or `too few to compare`, and shows each group's share of its own total that falls in that level. Those shares are the mix. A flip with lopsided shares is Simpson's Paradox; a flip with even shares is more likely noise or an interaction.
+More examples:
 
-It also prints a **standardized** comparison: each group's slice-level results reweighted to the same pooled mix. If the leader changes after standardizing, the aggregate was being driven by mix.
+```bash
+python3 scripts/simpson_scan.py rounds.csv --group season --outcome to_par --focus 2025,2023 --slice layout --cluster event
+python3 scripts/simpson_scan.py games.csv --group site --outcome margin --baseline-col elo_expected_margin --slice conference --cluster game_id
+```
+
+The script path is relative to this skill's directory. It first prints the aggregate gap with a 95% interval and says whether it's real or within noise. Then, for each slicer, it marks each level:
+
+- `FLIPPED`: the gap points the other way from the aggregate, and it's real.
+- `same direction`: the gap points the same way, and it's real.
+- `within noise`: the interval includes zero or the gap is under `--min-effect`. "(points the other way)" tells you which way the point estimate leans, but it isn't evidence.
+- `too thin`: too few rows or clusters to compare.
+- `suspect`: one group has nearly all its rows (95%+) in this level while the other group mostly doesn't. That usually means the column is coded differently for one group, like league rounds that file everyone under MA1. The slice is shown but never counted toward a flip; check what the column means in each group before using it.
+
+Each cell also shows each group's share of its own total in that level. Those shares are the mix. A flip with lopsided shares is Simpson's Paradox; a flip with even shares is more likely an interaction.
+
+The slicer gets one verdict, ranked strongest first:
+
+- `REVERSAL`: the aggregate gap is real, and most of at least two comparable slices flip.
+- `MOSTLY MIX`: the aggregate gap is real, but with the slicer's mix held fixed it's under half as big (or reverses), or dropping the levels only one group has cuts it by more than half. The groups differ mostly in what they're made of, not in how they do. This outranks `holds`: no slice has to flip for the aggregate to be mostly mix.
+- `partial flip`: at least one slice flips, but not most.
+- `UNCONFIRMED`: most slices lean the other way, but none is bigger than noise. Don't report this as a reversal.
+- `holds in direction`: no slice flips, but the standardized gap is within noise, so the size isn't confirmed.
+- `holds`: no slice flips, and the standardized gap is real and at least half the aggregate.
+- `NO AGGREGATE GAP`: the aggregate itself is within noise, so there's nothing to reverse. The scan still says when standardizing would cut the raw gap by more than half, and when a slice or the standardized gap is real even though the aggregate isn't. Intervals come from separate bootstraps, so near zero they can disagree; treat that as a borderline aggregate and read the slices.
+
+**Three or more groups.** The scan judges one pair. Without `--focus`, it takes the highest and lowest groups in the aggregate and says so. That's rarely the comparison you care about (2020 against the other eras, not the top era against 2020), so set `--focus A,B` whenever there are three or more groups. `--pairs all` judges every pair. A rank swap between two groups in the middle is never counted as a flip.
+
+**Comma lists.** `--slice a,b,c` is the same as `--slice a --slice b --slice c`.
+
+**Blank slicer values.** Rows with no value for a slicer stay in as a `(blank)` level, and the scan says how many there are, so every slicer's aggregate matches the overall one. Levels in only one group are the usual reason the slice comparisons cover fewer rows than the aggregate.
+
+**Levels in only one group.** A level that only one group has (a layout first played in 2025, a product sold in one region) can't be compared inside the slice, but it's still part of the aggregate. The scan lists these with their share of the group and prints the aggregate gap without them. If the gap shrinks a lot without them, those levels are the story.
+
+**Standardized comparison.** Each group's slice-level results reweighted to the same pooled mix, over the levels both groups have, with its own interval. If it's under half the aggregate gap, most of the aggregate is mix. If it's real and points the other way, the leader changes.
+
+**Comparing against an expected value.** `--baseline-col` compares the outcome minus another column: an Elo-implied margin, a layout's scoring average, last year's value for the same store. This is often the most useful single number, because it adjusts for the mix row by row instead of slice by slice. In the college football test, home edge minus the Elo-expected margin was the figure that held up.
 
 For data in a database or too big for a CSV, write the same thing in SQL: `GROUP BY group, slicer` for the cells, then the same totals by `group` alone, and compare the order within each slicer level.
 
@@ -82,6 +119,6 @@ Check for these when the scan comes back clean but something still feels off:
 
 ## Reporting
 
-Lead with whether the claim holds, in one sentence, with numbers: "It reverses. PCNL looks better overall (83% vs. 78%), but open surgery wins for both small and large stones, because 75% of its cases were large stones vs. 23% for PCNL." Then the table for the slicer that changes the story, the mix shares, the standardized numbers, and the causal question still open. List the slicers that held in one line.
+Lead with the SUMMARY sentence for the slicer that matters, as the scan printed it. Each one is written to be repeated as is: it names the verdict, the pair, the aggregate gap, and the standardized gap with its noise call. For example: "MOSTLY MIX: 2025 vs 2023 is +2.288 overall but +0.1784 with the family mix held fixed (within noise), so most of the gap comes from the family mix." Don't upgrade it. If the scan says within noise, UNCONFIRMED, or holds in direction, the first sentence says that too. Then the table for the slicer that changes the story, the mix shares, the standardized numbers, and the causal question still open. List the slicers that held in one line.
 
 Unlike `turn-the-gem`, conclusions are the job here. Keep them to what the cuts show, and leave recommendations until the user asks. To look at a recut from several angles, hand the sliced table to `turn-the-gem`.

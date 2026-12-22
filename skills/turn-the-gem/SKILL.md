@@ -5,7 +5,9 @@ description: "The main gemology skill. Show the same facts or data from a differ
 
 # Turn the Gem
 
-The idea comes from @if.scott on TikTok: a project is a Gantt chart, a Trello board, and a spreadsheet with rows all at once. It's the same information. Turning the gem lets the light refract a different way, and it hits you differently. When you're stuck, don't ask the AI for a new answer. Ask it to show you the same exact thing in a different way, then another way, until one of them clicks and you go "ah, that's exactly what was missing."
+This plugin started when its author realized they were redoing the same sort of analysis on data across personal and professional projects. A video by @if.scott called it "turning the gem," and that became the idea for a set of gem skills for data analysis with an LLM.
+
+A project is a Gantt chart, a Trello board, and a spreadsheet with rows all at once. It's the same information. Turning the gem lets the light refract a different way, and it hits you differently. When you're stuck, don't ask the AI for a new answer. Ask it to show you the same exact thing in a different way, then another way, until one of them clicks and you go "ah, that's exactly what was missing."
 
 That goes for data even more than plans. The same table read as a trend, as a distribution, and as a ranked list tells three different stories, and most of the time understanding comes from finding the right one, not from more data.
 
@@ -87,6 +89,7 @@ For data, a good first view is often the one that reveals the shape of the whole
 | Grouped by each dimension | Totals or counts split by one category at a time (region, product, source) | You don't know which column matters |
 | Pivot | Two categories against each other, one as rows and one as columns | One split looks flat but might hide another |
 | Over time | The measure as a trend by day, week, or month | There are dates and nobody has plotted them |
+| Against its own baseline | Each value next to its own group's normal: a round against its layout's usual score, a game against its pregame rating, a store against its own last year. Show the gap, as a residual or an index | The mix of what's measured changes over time, so the raw trend mostly tracks the mix. "Has the course gotten harder?" when new, harder layouts were added is this view |
 | By cycle | Day of week, hour of day, month of year | A trend looks noisy |
 | Distribution | Histogram or percentiles instead of an average | An average is doing all the talking |
 | Share of total, cumulative | Each item's percent of the whole, sorted, with a running total | It feels like a few things drive everything |
@@ -98,7 +101,7 @@ For data, a good first view is often the one that reveals the shape of the whole
 | Gaps | Where values are missing, zero, or duplicated, by column and period | The data's completeness is the open question |
 | Three real rows | Three individual records walked through in plain language | The aggregates have stopped meaning anything |
 
-Group, pivot, sort, count, sum, average, take percentiles, and take percent of total freely. Those are rotations: the underlying values don't change. Don't filter rows out, join in another source, or invent a new metric. If a view needs one of those, name it and offer `recut-the-facets`.
+Group, pivot, sort, count, sum, average, take percentiles, and take percent of total freely. Those are rotations: the underlying values don't change. Setting a value against its own baseline is a rotation too, as long as the baseline is the group's own average or an expected value already in the data (a scratch average, a pregame rating, a forecast column). Say which baseline you used on the view. Don't filter rows out, join in another source, or invent a new metric. If a view needs one of those, name it and offer `recut-the-facets`.
 
 If a view shows one group beating another, or a number moving between periods, say that it hasn't been checked by slice yet. One extra line under the caption is enough: "Not yet checked by slice; `recut-the-facets` would test it."
 

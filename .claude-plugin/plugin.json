@@ -1,7 +1,7 @@
 {
   "name": "data-gemology",
   "displayName": "Data Gemology",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Look at data the way a gemologist looks at a stone: study the rough, check for flaws, fakes, and treatments, trace the origin, turn it to see new angles, recut it to test whether a pattern holds (Simpson's Paradox), scratch-test the finding, reconcile sources, then set it and certify it.",
   "author": {
     "name": "Coffee & Charisma LLC",

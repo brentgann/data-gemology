@@ -12,7 +12,7 @@
       "name": "data-gemology",
       "displayName": "Data Gemology",
       "description": "Twelve skills for looking at data the way a gemologist looks at a stone: flaws, fakes, treatments, and origin; new angles; Simpson's Paradox; robustness; reconciliation; and a four Cs grading report.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "./",
       "category": "productivity",
       "license": "MIT",

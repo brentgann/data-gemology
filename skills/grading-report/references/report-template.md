@@ -8,10 +8,10 @@
 
 | C | Grade | Evidence |
 |---|---|---|
-| Carat | [Fine / Good / Fair / Poor / Ungraded] | n = [total]; smallest slice the finding uses: [name], n = [count]; covers [share] of [population or period] |
+| Carat | [Fine / Good / Fair / Poor / Ungraded] | n = [units] [unit name] ([rows] rows); smallest slice the finding uses: [name], [units] [unit name] ([rows] rows); covers [share] of [population or period]. If no unit was set: rows only, and say so |
 | Clarity | [grade] | [Flaws found, with counts, in the columns the finding uses. Reconciliation result if one ran.] |
 | Color | [grade] | [Who's in, who's missing, how rows were selected, any fabricated or placeholder data.] |
-| Cut | [grade] | [Grain of data vs. grain of claim. Slicers tried and whether it held. Robustness changes tried and the result.] |
+| Cut | [grade] | [Grain of data vs. grain of claim. Slicers tried and whether it held. Robustness changes tried and the result. Any slicer that means something different for some rows, and any column holding today's value instead of the value at the time; either one caps Cut at Fair.] |
 
 Write `Ungraded` and the name of the check that would grade it when a check didn't run. Don't leave a cell blank.
 

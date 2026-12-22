@@ -19,6 +19,13 @@ Markdown. Nothing here proves a segment is real; it finds candidates.
 
 Outcomes can be 0/1 (true/false, yes/no) for a rate, or numeric for a mean.
 Random steps (permutation tests, k-means starts, reference draws) use --seed.
+
+threshold and changepoints take --cluster (game, event, player): rows inside
+one cluster aren't independent, so the shuffle test moves whole clusters.
+threshold averages the driver and outcome inside each cluster and tests those
+averages; changepoints averages each cluster first, so a big event counts once
+in its period. Without --cluster, rows are treated as independent and the
+output says so.
 """
 
 import argparse
@@ -29,6 +36,10 @@ import random
 import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import gemcore  # noqa: E402
 
 MISSING = {"", "na", "n/a", "nan", "null", "none", "-"}
 TRUE = {"true", "yes", "y", "t"}
@@ -394,26 +405,50 @@ def segment(xs, ys, min_n, iters, alpha, max_splits, rng, label=None, unit="unit
 
 
 def cmd_threshold(a):
-    rows = load(a.csv, [a.driver, a.outcome])
+    cluster_cols = [c.strip() for c in a.cluster.split(",")] if a.cluster else []
+    rows = load(a.csv, [a.driver, a.outcome] + cluster_cols)
     data, dropped = [], 0
     for r in rows:
         x, y = num(r[a.driver]), num(r[a.outcome])
         if x is None or y is None:
             dropped += 1
             continue
-        data.append((x, y))
-    data.sort(key=lambda t: t[0])
-    xs = [x for x, _ in data]
-    ys = [y for _, y in data]
-    n = len(xs)
-    rate = is_rate(ys)
-    print(f"**{a.outcome}** against **{a.driver}**: {n} rows used, {dropped} dropped for a missing or unreadable value. "
-          f"Outcome read as a {'rate' if rate else 'mean'}.\n")
-    min_n = max(a.min_n, int(n * a.min_share))
+        data.append((x, y, tuple(r[c] for c in cluster_cols)))
+    n_rows = len(data)
+    rate = is_rate([y for _, y, _ in data])
+    seg_rows = None
+    if cluster_cols:
+        g = defaultdict(list)
+        for x, y, k in data:
+            g[k].append((x, y))
+        varies = sum(1 for v in g.values() if len({x for x, _ in v}) > 1)
+        pts = sorted((mean([x for x, _ in v]), mean([y for _, y in v]), len(v)) for v in g.values())
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        seg_rows = [p[2] for p in pts]
+        n = len(xs)
+        unit_name = "+".join(cluster_cols)
+        print(f"**{a.outcome}** against **{a.driver}**: {n:,} {unit_name} clusters from {n_rows:,} rows, "
+              f"{dropped} rows dropped for a missing or unreadable value. Outcome read as a {'rate' if rate else 'mean'}. "
+              f"The driver and outcome are averaged inside each cluster, and the shuffle test moves whole clusters."
+              + (f" The driver varies inside {varies} of {n} clusters, so their averages blur it there." if varies else "")
+              + "\n")
+        min_n = max(a.min_units, int(n * a.min_share))
+        count_word = "clusters"
+    else:
+        data.sort(key=lambda t: t[0])
+        xs = [x for x, _, _ in data]
+        ys = [y for _, y, _ in data]
+        n = len(xs)
+        print(f"**{a.outcome}** against **{a.driver}**: {n} rows used, {dropped} dropped for a missing or unreadable value. "
+              f"Outcome read as a {'rate' if rate else 'mean'}. No --cluster, so rows are treated as independent; "
+              "if rows share a game, event, or player, pass --cluster or the p-values will look smaller than they are.\n")
+        min_n = max(a.min_n, int(n * a.min_share))
+        count_word = "rows"
     if n < 2 * min_n:
-        sys.exit(f"Too few rows for segments of at least {min_n}.")
+        sys.exit(f"Too few {count_word} for segments of at least {min_n}.")
     rng = random.Random(a.seed)
-    cuts, notes = segment(xs, ys, min_n, a.iterations, a.alpha, a.max_splits, rng, unit=f"unit of {a.driver}")
+    cuts, notes = segment(xs, ys, min_n, a.iters, a.alpha, a.max_splits, rng, unit=f"unit of {a.driver}")
     print("## Thresholds\n")
     if not cuts:
         print("None found.\n")
@@ -426,7 +461,12 @@ def cmd_threshold(a):
         segrows = []
         for i in range(len(edges) - 1):
             sx, sy = xs[edges[i]:edges[i + 1]], ys[edges[i]:edges[i + 1]]
-            segrows.append([i + 1, len(sy), f"{fmt(sx[0])} to {fmt(sx[-1])}", fmt(mean(sy), rate)])
+            if seg_rows is not None:
+                nr = sum(seg_rows[edges[i]:edges[i + 1]])
+                ntxt = f"{len(sy)} clusters ({nr} rows)"
+            else:
+                ntxt = str(len(sy))
+            segrows.append([i + 1, ntxt, f"{fmt(sx[0])} to {fmt(sx[-1])}", fmt(mean(sy), rate)])
         print(table(["Segment", "n", f"{a.driver} range", f"{a.outcome} ({'rate' if rate else 'mean'})"], segrows))
         print()
     if notes:
@@ -434,7 +474,9 @@ def cmd_threshold(a):
         for t in notes:
             print(f"- {t}")
         print()
-    print(f"Settings: segments of at least {min_n} rows, {a.iterations} shuffles per test, alpha {a.alpha}, seed {a.seed}.")
+    print(f"Settings: segments of at least {min_n} {count_word}, {a.iters} shuffles per test"
+          + (f" (whole {'+'.join(cluster_cols)} clusters)" if cluster_cols else " (rows)")
+          + f", alpha {a.alpha}, seed {a.seed}.")
 
 
 def period_key(d, period):
@@ -463,16 +505,27 @@ def next_period(d, period):
 
 
 def cmd_changepoints(a):
-    rows = load(a.csv, [a.date, a.value])
+    cluster_cols = [c.strip() for c in a.cluster.split(",")] if a.cluster else []
+    rows = load(a.csv, [a.date, a.value] + cluster_cols)
     buckets = defaultdict(list)
     dropped = 0
+    per_cluster = defaultdict(list)
     for r in rows:
         d = to_date(r[a.date])
         v = num(r[a.value]) if a.agg != "count" else 1.0
         if d is None or v is None:
             dropped += 1
             continue
-        buckets[period_key(d, a.period)].append(v)
+        if cluster_cols:
+            per_cluster[(period_key(d, a.period), tuple(r[c] for c in cluster_cols))].append(v)
+        else:
+            buckets[period_key(d, a.period)].append(v)
+    n_clusters = None
+    if cluster_cols:
+        # One value per cluster in each period: its mean (for mean), its sum (for sum), or 1 (for count).
+        for (pk, _), vs in per_cluster.items():
+            buckets[pk].append({"mean": mean, "sum": sum, "count": lambda _v: 1.0}[a.agg](vs))
+        n_clusters = len({k for _, k in per_cluster})
     keys = sorted(buckets)
     if not keys:
         sys.exit("No usable rows.")
@@ -483,7 +536,11 @@ def cmd_changepoints(a):
         k = next_period(k, a.period)
         if k not in buckets and k <= keys[-1]:
             missing += 1
-    used = sum(len(buckets[k]) for k in keys)
+    used = sum(len(buckets[k]) for k in keys) if not cluster_cols else sum(len(v) for v in per_cluster.values())
+    if cluster_cols:
+        print(f"Each {'+'.join(cluster_cols)} cluster is collapsed to one value per {a.period} first "
+              f"({n_clusters:,} clusters), so a big cluster counts once. "
+              + ("For --agg count, that counts clusters, not rows. " if a.agg == "count" else ""))
     print(f"**{a.value}** by {a.period} ({a.agg}): {len(keys)} periods from {keys[0]} to {keys[-1]}, {used} rows used, "
           f"{dropped} dropped for a missing or unreadable date or value. "
           f"{missing} periods in that span have no rows and are left out, not filled.\n")
@@ -492,7 +549,7 @@ def cmd_changepoints(a):
     def lab(i):
         i = min(len(keys) - 1, max(0, int(math.ceil(i))))
         return str(keys[i])
-    cuts, notes = segment(idx, series, a.min_len, a.iterations, a.alpha, a.max_changes, rng, label=lab, unit=a.period)
+    cuts, notes = segment(idx, series, a.min_len, a.iters, a.alpha, a.max_changes, rng, label=lab, unit=a.period)
     print("## Change points\n")
     if not cuts:
         print("None found.\n")
@@ -503,7 +560,7 @@ def cmd_changepoints(a):
             s = series[edges[i]:edges[i + 1]]
             ks = keys[edges[i]:edges[i + 1]]
             regs.append([i + 1, f"{ks[0]} to {ks[-1]}", len(s), sum(len(buckets[k]) for k in ks), fmt(mean(s))])
-        print(table(["Regime", "Periods", "n periods", "n rows", f"Average weekly {a.agg}".replace("weekly", {"day": "daily", "week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}[a.period])], regs))
+        print(table(["Regime", "Periods", "n periods", "n clusters" if cluster_cols else "n rows", f"Average weekly {a.agg}".replace("weekly", {"day": "daily", "week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}[a.period])], regs))
         print()
         print(table(["Shift starts", "90% of resamples put it between", "Permutation p", "R² as steps", "R² as a straight trend"],
                     [[keys[c], f"{lab(l)} and {lab(h)}", f"{p:.3f}", f"{rs:.2f}", f"{rl:.2f}"] for c, p, rs, rl, l, h in cuts]))
@@ -513,8 +570,8 @@ def cmd_changepoints(a):
         for t in notes:
             print(f"- {t}")
         print()
-    print(f"Settings: regimes of at least {a.min_len} periods, {a.iterations} shuffles per test, alpha {a.alpha}, seed {a.seed}. "
-          "Shuffling assumes periods are independent; strong week-to-week carryover makes p look smaller than it is.")
+    print(f"Settings: regimes of at least {a.min_len} periods, {a.iters} shuffles per test, alpha {a.alpha}, seed {a.seed}. "
+          f"Shuffling assumes periods are independent; strong {a.period}-to-{a.period} carryover makes p look smaller than it is.")
 
 
 # ---------- clusters ----------
@@ -694,10 +751,11 @@ def main():
     t.add_argument("--min-n", type=int, default=30)
     t.add_argument("--min-share", type=float, default=0.05)
     t.add_argument("--max-splits", type=int, default=2)
-    t.add_argument("--iterations", type=int, default=199)
+    t.add_argument("--min-units", type=int, default=10, help="with --cluster, fewest clusters in a segment (default 10)")
     t.add_argument("--alpha", type=float, default=0.01)
-    t.add_argument("--seed", type=int, default=7)
-    t.set_defaults(fn=cmd_threshold)
+    gemcore.add_common_args(t)
+    t.add_argument("--iterations", type=int, dest="iters", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    t.set_defaults(fn=cmd_threshold, iters=199)
 
     c = sub.add_parser("changepoints", help="shifts in level over time")
     c.add_argument("csv")
@@ -707,10 +765,10 @@ def main():
     c.add_argument("--agg", choices=["mean", "sum", "count"], default="mean")
     c.add_argument("--min-len", type=int, default=5, help="fewest periods in a regime")
     c.add_argument("--max-changes", type=int, default=3)
-    c.add_argument("--iterations", type=int, default=199)
     c.add_argument("--alpha", type=float, default=0.01)
-    c.add_argument("--seed", type=int, default=7)
-    c.set_defaults(fn=cmd_changepoints)
+    gemcore.add_common_args(c)
+    c.add_argument("--iterations", type=int, dest="iters", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    c.set_defaults(fn=cmd_changepoints, iters=199)
 
     k = sub.add_parser("clusters", help="k-means groups across a few numeric columns")
     k.add_argument("csv")

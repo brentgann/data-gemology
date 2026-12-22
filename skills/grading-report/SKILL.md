@@ -39,7 +39,7 @@ Each C gets one of five grades. Keep the words fixed so reports can be compared.
 ## The four Cs
 
 **Carat: is there enough data for the question?**
-Evidence: total n, the n in the smallest slice the finding relies on, and coverage (the share of the population or period the data covers). Comes from `read-the-rough` and the slice counts from `recut-the-facets`. A finding built on a slice under about 30 rows, or on a few weeks of a seasonal business, is Fair at best.
+Evidence: total n, counted in independent units and in rows ("388 events, 7,325 rows"), the smallest number of units in any slice the finding relies on, and coverage (the share of the population or period the data covers). Rows from the same game, event, or player aren't independent, so grade on the unit count, not the row count. Comes from `read-the-rough` and the slice counts from `recut-the-facets` and `scratch-test` run with `--cluster`. A finding that rests on fewer than about 30 units in a slice, or on a few weeks of a seasonal business, is Fair at best, however many rows it has. If no one said what the independent unit is, write rows only and say so in the evidence.
 
 **Clarity: what flaws are in the data?**
 Evidence: missing values, duplicates, impossible values, broken joins, and any reconciliation gap, with counts. Comes from `look-for-inclusions` and `match-the-pair`. Grade on whether the flaws touch the columns and rows the finding uses, not on how many flaws exist overall.
@@ -49,6 +49,11 @@ Evidence: who's in the data and who isn't, how rows got selected, whether any of
 
 **Cut: is it at the right grain, and was it tested?**
 Evidence: the grain of the data against the grain of the claim, the slicers tried and whether the finding held in each (from `recut-the-facets`), and what changed it or didn't (from `scratch-test`). A comparison never checked by slice is Ungraded, not Fine.
+
+Two problems cap Cut at Fair until they're handled, because a clean-looking result can come straight out of them:
+
+- **A slicer that means something different for some rows.** League play that scores everyone as one division, a "region" field that's the billing address for some customers and the shipping address for others. A comparison inside that slicer mixes two meanings. Name the rows it applies to, and either drop them from that slice or don't use the slicer.
+- **A column holding today's value instead of the value at the time.** A player's current rating next to a round from five years ago, a customer's current plan next to last year's orders. Any trend against that column is partly an artifact of when the data was pulled. Say which column, and use a value from the time if one exists.
 
 ## Beyond the Cs
 

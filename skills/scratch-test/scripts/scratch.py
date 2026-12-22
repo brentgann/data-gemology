@@ -9,9 +9,19 @@ hard the finding is.
     python3 scratch.py data.csv --group variant --outcome converted
     python3 scratch.py orders.csv --group region --outcome order_value --a West --b East \
         --date order_date --unit store_id --alt net_order_value
+    python3 scratch.py rounds.csv --group tier --outcome to_par --a C --b L \
+        --cluster event --unit-id player
 
 Scratches, each skipped when it doesn't apply:
-  bootstrap CI         resample rows (and whole units, with --unit); breaks if the interval spans 0
+  bootstrap CI         resample rows; breaks if the gap is within noise (interval spans 0,
+                       or the gap is under --min-effect)
+  cluster bootstrap    resample whole --cluster units (game, event), since rows inside one
+                       aren't independent
+  within unit          compare each --unit-id (player, store) against itself across the two
+                       groups; units need --unit-min rows in each group. Catches a gap that
+                       comes from who is in each group rather than the groups themselves.
+                       Runs only when --unit-id is given; --unit alone doesn't imply it, and
+                       the script names the column with the most units in both groups
   median               numeric outcomes only
   trimmed mean         drop the top and bottom --trim share in each group
   drop outliers        drop rows beyond 1.5 IQR of the pooled outcome
@@ -21,10 +31,18 @@ Scratches, each skipped when it doesn't apply:
   leave one unit out   recompute without each unit; report the one that moves it most (--unit)
   alternate outcome    each --alt column in place of the outcome (sign only; units may differ)
 
-Results: holds (same sign, at least half the baseline size), weakens (same sign,
-under half), breaks (sign flips, goes to zero, or the interval spans 0).
+Results: holds (same sign, at least half the baseline size, and at least the
+smallest gap worth calling real), weakens (same sign, but under half the
+baseline or under that bar), breaks (sign flips, goes to zero, or the interval
+spans 0). The within-unit scratch can also be inconclusive: its interval spans
+0 but the point estimate keeps a third or more of the gap, which means too few
+units to tell, not that the gap is composition. Inconclusive isn't rated.
 Hardness: every scratch holds / holds under most (no more than a quarter break,
-and the row bootstrap holds) / breaks.
+and the main bootstrap holds) / breaks. Only a within-unit scratch that breaks
+(interval spans 0 and under a third of the gap is left, or it points the other
+way) caps the rating at Breaks, since that means the gap is mostly composition.
+
+--alt takes a comma list or repeats.
 """
 
 import argparse
@@ -34,6 +52,10 @@ import random
 import sys
 from collections import defaultdict
 from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import gemcore  # noqa: E402
 
 MISSING = {"", "na", "n/a", "nan", "null", "none", "-"}
 TRUE = {"true", "yes", "y", "t"}
@@ -106,21 +128,26 @@ def main():
     ap.add_argument("--b", help="second group")
     ap.add_argument("--date")
     ap.add_argument("--unit", help="column for leave-one-out and the unit bootstrap (store, customer, rep)")
+    ap.add_argument("--unit-id", help="column for the within-unit scratch (player, store): each unit against itself. "
+                    "Not run without it")
+    ap.add_argument("--unit-min", type=int, default=3, help="rows a unit needs in each group for the within-unit scratch (default 3)")
     ap.add_argument("--alt", action="append", default=[], help="alternate outcome column; repeatable")
-    ap.add_argument("--iterations", type=int, default=2000)
-    ap.add_argument("--seed", type=int, default=7)
+    gemcore.add_common_args(ap)
+    ap.add_argument("--iterations", type=int, dest="iters", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     ap.add_argument("--trim", type=float, default=0.1)
     ap.add_argument("--window", type=float, default=0.1)
     a = ap.parse_args()
+    a.alt = [c.strip() for item in a.alt for c in item.split(",") if c.strip()]
 
     with open(a.csv, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
     if not rows:
         sys.exit("No rows.")
     cols = list(rows[0].keys())
-    for c in [a.group, a.outcome, a.date, a.unit] + a.alt:
+    cluster_cols = [c.strip() for c in a.cluster.split(",")] if a.cluster else []
+    for c in [a.group, a.outcome, a.date, a.unit, a.unit_id] + a.alt + cluster_cols:
         if c and c not in cols:
-            sys.exit(f"Column not found: {c}. Columns: {', '.join(cols)}")
+            sys.exit(f"Column not found: {c!r}. Columns: {', '.join(cols)}")
 
     recs, dropped = [], defaultdict(int)
     for r in rows:
@@ -140,7 +167,9 @@ def main():
         if a.unit and (not u or u.lower() in MISSING):
             dropped["unit"] += 1
             continue
-        recs.append({"g": g, "y": y, "d": d, "u": u, "alt": {c: num(r[c]) for c in a.alt}})
+        uid = (r[a.unit_id] or "").strip() if a.unit_id else None
+        cl = tuple((r[c] or "").strip() for c in cluster_cols) if cluster_cols else None
+        recs.append({"g": g, "y": y, "d": d, "u": u, "uid": uid, "c": cl, "alt": {c: num(r[c]) for c in a.alt}})
 
     groups = sorted({r["g"] for r in recs})
     if a.a and a.b:
@@ -160,6 +189,7 @@ def main():
         A, B, ya, yb = B, A, yb, ya
     rate = all(y in (0.0, 1.0) for y in ya + yb)
     base = mean(ya) - mean(yb)
+    min_effect = a.min_effect if a.min_effect is not None else gemcore.suggest_min_effect(ya + yb)
 
     def m(x):
         if x is None:
@@ -176,27 +206,120 @@ def main():
             return "n/a"
         if base == 0 or dv * base <= 0:
             return "breaks"
-        return "holds" if abs(dv) >= 0.5 * abs(base) else "weakens"
+        return "holds" if (abs(dv) >= 0.5 * abs(base) and abs(dv) >= min_effect) else "weakens"
 
     drop_note = ", ".join(f"{v} for a missing {k}" for k, v in dropped.items()) or "none"
     print(f"**{a.outcome}** ({'rate' if rate else 'mean'}), **{A}** vs. **{B}** on {a.group}.")
     print(f"Rows used: {len(ya)} in {A}, {len(yb)} in {B}. Dropped: {drop_note}."
           + (f" {other} rows in other groups left out." if other else ""))
-    print(f"\nBaseline: {A} {m(mean(ya))}, {B} {m(mean(yb))}, difference {dfmt(base)}.\n")
+    if cluster_cols:
+        n_units = len({r["c"] for r in recs})
+        print(f"Independent units: {n_units:,} {'+'.join(cluster_cols)} clusters ({len(recs):,} rows).")
+    print(f"Smallest gap worth calling real: {dfmt(min_effect)} "
+          f"({'--min-effect' if a.min_effect is not None else 'default: 2 points for rates, 0.1 SD for means'}).")
+    print(f"\nBaseline: {A} {m(mean(ya))}, {B} {m(mean(yb))}, difference {dfmt(base)}.")
+    print(f"A scratch holds when its gap points the same way, keeps at least half the baseline "
+          f"({dfmt(0.5 * base)}), and is at least {dfmt(min_effect if base >= 0 else -min_effect)}.\n")
 
     results = []  # (scratch, nA, nB, diff text, verdict, note)
     rng = random.Random(a.seed)
 
+    def boot_verdict(bs):
+        v = gemcore.gap_verdict(bs["estimate"], bs["low"], bs["high"], min_effect)
+        same = bs["low"] is not None and (bs["low"] * base > 0 and bs["high"] * base > 0)
+        return "holds" if (v == "real" and same) else "breaks"
+
     # Row bootstrap.
-    diffs = []
-    for _ in range(a.iterations):
-        sa = [ya[rng.randrange(len(ya))] for _ in ya]
-        sb = [yb[rng.randrange(len(yb))] for _ in yb]
-        diffs.append(mean(sa) - mean(sb))
-    lo, hi = quantile(diffs, 0.025), quantile(diffs, 0.975)
-    boot_ok = lo * base > 0 and hi * base > 0
-    results.append(("Bootstrap 95% interval, rows", len(ya), len(yb), f"{dfmt(lo)} to {dfmt(hi)}",
-                    "holds" if boot_ok else "breaks", f"{a.iterations} resamples, seed {a.seed}"))
+    rb = gemcore.group_diff_bootstrap(recs, "g", lambda r: r["y"], A, B, iters=a.iters, seed=a.seed)
+    row_ok = boot_verdict(rb) == "holds"
+    results.append(("Bootstrap 95% interval, rows", len(ya), len(yb), f"{dfmt(rb['low'])} to {dfmt(rb['high'])}",
+                    "holds" if row_ok else "breaks",
+                    f"{a.iters} resamples, seed {a.seed}" + ("" if row_ok else "; within noise")))
+    boot_ok = row_ok
+
+    # Cluster bootstrap.
+    if cluster_cols:
+        cb = gemcore.group_diff_bootstrap(recs, "g", lambda r: r["y"], A, B, cluster=lambda r: r["c"],
+                                          iters=a.iters, seed=a.seed)
+        cl_ok = boot_verdict(cb) == "holds"
+        results.append((f"Bootstrap 95% interval, whole {'+'.join(cluster_cols)} clusters", len(ya), len(yb),
+                        f"{dfmt(cb['low'])} to {dfmt(cb['high'])}", "holds" if cl_ok else "breaks",
+                        f"{cb['n_units']:,} clusters resampled; rows inside one move together"
+                        + ("" if cl_ok else "; within noise")))
+        boot_ok = cl_ok
+
+    # Within-unit: each unit against itself. Only when --unit-id names the unit.
+    within = None
+    within_units = 0
+    if a.unit_id:
+        uname = a.unit_id
+        per = defaultdict(lambda: ([], []))
+        for r in recs:
+            if r["uid"] and r["uid"].lower() not in MISSING:
+                per[r["uid"]][0 if r["g"] == A else 1].append(r["y"])
+        qual = {u: (pa, pb) for u, (pa, pb) in per.items() if len(pa) >= a.unit_min and len(pb) >= a.unit_min}
+        within_units = len(qual)
+        units_txt = f"{len(qual)} {uname}s"
+        if len(qual) >= 5:
+            ds = [mean(pa) - mean(pb) for pa, pb in qual.values()]
+            est = mean(ds)
+            draws = sorted(mean([ds[rng.randrange(len(ds))] for _ in ds]) for _ in range(a.iters))
+            wlo, whi = quantile(draws, 0.025), quantile(draws, 0.975)
+            wv = gemcore.gap_verdict(est, wlo, whi, min_effect)
+            spans = wlo * whi <= 0
+            share = est / base if base else 0.0
+            if est * base <= 0 or (spans and share < 1 / 3):
+                within = "breaks"
+            elif spans or wv != "real":
+                within = "inconclusive"
+            elif share >= 0.5 and abs(est) >= min_effect:
+                within = "holds"
+            else:
+                within = "weakens"
+            med = quantile(ds, 0.5)
+            rows_a = sum(len(pa) for pa, _ in qual.values())
+            rows_b = sum(len(pb) for _, pb in qual.values())
+            note = (f"mean of {len(qual)} {uname}s' own gaps (each with {a.unit_min}+ rows per group; "
+                    f"{rows_a} rows in '{A}', {rows_b} in '{B}'), interval {dfmt(wlo)} to {dfmt(whi)}, "
+                    f"median {dfmt(med)}, keeps {share:.0%} of the gap")
+            if within == "inconclusive":
+                note += (f"; the interval spans zero but {share:.0%} of the gap is still there, so {len(qual)} {uname}s "
+                         "are too few to tell. Not rated")
+            elif wv != "real":
+                note += "; within noise"
+            results.append((f"Within the same {uname} (n = {uname}s)", units_txt, units_txt, dfmt(est), within, note))
+        else:
+            results.append((f"Within the same {uname} (n = {uname}s)", units_txt, units_txt, "?", "n/a",
+                            f"only {len(qual)} {uname}s have {a.unit_min}+ rows in both groups (need 5)"))
+
+    # No --unit-id: name the column with the most units in both groups, so the user can ask for it.
+    suggestion = None
+    if not a.unit_id:
+        skip = {a.group, a.outcome, a.date} | set(a.alt)
+        roles = gemcore.classify_columns(rows, cols, overrides=gemcore.parse_roles(a.roles))
+        best = None
+        for c in cols:
+            if c in skip or roles.get(c) not in ("id", "category"):
+                continue
+            per = defaultdict(lambda: [0, 0])
+            ok = True
+            for r in rows:
+                g = (r[a.group] or "").strip()
+                if g not in (A, B):
+                    continue
+                v = (r[c] or "").strip()
+                if not v or v.lower() in MISSING:
+                    continue
+                per[v][0 if g == A else 1] += 1
+                if len(per) > len(rows) // 2:
+                    ok = False
+                    break
+            if not ok:
+                continue
+            k = sum(1 for na_, nb_ in per.values() if na_ >= a.unit_min and nb_ >= a.unit_min)
+            if k >= 5 and (best is None or k > best[1]):
+                best = (c, k)
+        suggestion = best
 
     # Unit bootstrap.
     if a.unit:
@@ -205,18 +328,18 @@ def main():
             by_unit[r["u"]].append(r)
         units = list(by_unit)
         ud = []
-        for _ in range(a.iterations):
+        for _ in range(a.iters):
             pick = [units[rng.randrange(len(units))] for _ in units]
             s = [r for u in pick for r in by_unit[u]]
             pa = [r["y"] for r in s if r["g"] == A]
             pb = [r["y"] for r in s if r["g"] == B]
             if pa and pb:
                 ud.append(mean(pa) - mean(pb))
-        if len(ud) >= a.iterations * 0.9:
+        if len(ud) >= a.iters * 0.9:
             ulo, uhi = quantile(ud, 0.025), quantile(ud, 0.975)
             results.append((f"Bootstrap 95% interval, whole {a.unit}s", len(ya), len(yb), f"{dfmt(ulo)} to {dfmt(uhi)}",
                             "holds" if ulo * base > 0 and uhi * base > 0 else "breaks",
-                            f"{len(units)} {a.unit}s resampled; rows inside a {a.unit} move together"))
+                            f"{len(units)} {a.unit}s resampled; rows inside one {a.unit} move together"))
         else:
             results.append((f"Bootstrap 95% interval, whole {a.unit}s", len(ya), len(yb), "?", "n/a",
                             f"too few {a.unit}s carry both groups"))
@@ -284,7 +407,7 @@ def main():
             flips = sum(1 for t in loo if verdict(t[0]) == "breaks")
             share = (base - worst[0]) / base if base else 0
             results.append((f"Leave one {a.unit} out", NA - worst[2], NB - worst[3], dfmt(worst[0]), verdict(worst[0]),
-                            f"worst case drops {a.unit} {worst[1]} ({worst[2]} {A} rows, {worst[3]} {B} rows), "
+                            f"worst case drops {a.unit} {worst[1]} ({worst[2]} rows in '{A}', {worst[3]} in '{B}'), "
                             f"which carries {share:.0%} of the gap; {flips} of {len(loo)} {a.unit}s flip it alone"))
 
     for c in a.alt:
@@ -303,17 +426,34 @@ def main():
     for s, na, nb, dv, v, note in results:
         print(f"| {s} | {na} | {nb} | {dv} | {v} | {note} |")
 
-    rated = [r for r in results if r[4] != "n/a"]
+    rated = [r for r in results if r[4] not in ("n/a", "inconclusive")]
     breaks = sum(1 for r in rated if r[4] == "breaks")
     weak = sum(1 for r in rated if r[4] == "weakens")
-    if breaks == 0 and weak == 0:
+    if within == "breaks":
+        hard = "Breaks"
+    elif breaks == 0 and weak == 0:
         hard = "Holds under every scratch"
     elif boot_ok and breaks <= len(rated) / 4:
         hard = "Holds under most scratches"
     else:
         hard = "Breaks"
-    print(f"\n**Hardness: {hard}.** {len(rated)} scratches: {len(rated) - breaks - weak} hold, {weak} weaken, {breaks} break."
-          + ("" if boot_ok else " The row bootstrap interval includes zero, so the baseline gap isn't distinguishable from noise to begin with."))
+    print(f"\n**Hardness: {hard}.** {len(rated)} rated scratches: {len(rated) - breaks - weak} hold, {weak} weaken, {breaks} break."
+          + (" The within-unit scratch is inconclusive and isn't rated." if within == "inconclusive" else "")
+          + ("" if boot_ok else " The bootstrap gap is within noise, so the baseline isn't distinguishable from noise to begin with."))
+    if within == "breaks":
+        print(f"\nWithin the same {a.unit_id} ({within_units} {a.unit_id}s), the gap disappears. "
+              f"Most of the baseline comes from which {a.unit_id}s are in each group, not from {A} versus {B} itself. "
+              "Run recut-the-facets to see the mix.")
+    elif within == "weakens":
+        print(f"\nWithin the same {a.unit_id} ({within_units} {a.unit_id}s), the gap is real but smaller. "
+              f"Part of the baseline comes from which {a.unit_id}s are in each group.")
+    elif within == "inconclusive":
+        print(f"\nWithin the same {a.unit_id}, only {within_units} {a.unit_id}s have enough rows in both groups to tell. "
+              "That's a small sample, not evidence that the gap is composition.")
+    if suggestion:
+        c, k = suggestion
+        print(f"\nNo within-unit scratch ran (no --unit-id). The column with the most units in both groups is "
+              f"'{c}' ({k} with {a.unit_min}+ rows in each); pass --unit-id {c} to compare each against itself.")
 
 
 if __name__ == "__main__":

@@ -28,17 +28,21 @@ This is the first step. Hand off to `look-for-inclusions` once the stone card is
 
 ```bash
 python3 -I scripts/rough.py data.csv
+python3 -I scripts/rough.py rounds.csv --roles pdga=id
 ```
 
-The script path is relative to this skill's directory. It uses only the Python standard library. It prints:
+The script path is relative to this skill's directory. It uses only the Python standard library and the plugin's shared `lib/gemcore.py`. It prints:
 
 - Row and column counts, plus any ragged rows (wrong number of fields).
-- Each column's type (integer, decimal, date, boolean, text), blanks, distinct count, and range or most common values.
+- Each column's role (id, category, datetime, boolean, count, measure, signed, bounded, text), blanks, distinct count, and range or most common values. IDs print in full, never as `4.0e+08`.
 - Unit hints from column names (`_usd`, `_pct`, `_ms`) and from symbols in the values (`$`, `%`), and whether a percentage looks like 0 to 1 or 0 to 100.
-- Candidate keys: single columns that are unique and never blank, then two-column combinations. Decimal measures are left out of the pair search, since a revenue figure that happens to be unique isn't a key.
-- Hierarchies: column A determines column B (every store sits in one region). Implied links are dropped, so you see store to district to region, not every pair.
-- Date ranges and formats, with a warning when every value could be read month-first or day-first.
+- Candidate keys: single columns that are unique and never blank, then combinations of two, three, or four columns. Measures are left out, since a revenue figure that happens to be unique isn't a key. On wide files the search doesn't try everything: it combines label columns (categories, IDs, plain dates) with at most one high-cardinality column, and it says when it hits its cap (`--max-combos`, default 3,000) and which columns it left out.
+- A near-key when nothing is unique: the closest combination and how many rows repeat it, like "player + event + round, 13 of 7,325 rows." Those repeats are either duplicates or a sign the grain needs one more column.
+- Hierarchies: column A determines column B (every store sits in one region). A only counts when it has at most 30% as many distinct values as rows and the link would be unlikely by chance, so a near-unique column (scores, timestamps, amounts) or a label that's almost always one value doesn't produce false links. Implied links are dropped, so you see store to district to region, not every pair.
+- Date ranges and formats, including ISO timestamps with milliseconds and `Z` (read as UTC), with a warning when every value could be read month-first or day-first.
 - A proposed grain.
+
+Roles are guesses from names and values. If one is wrong (a numeric member number read as a count, say), rerun with `--roles col=role`. Repeat it or use a comma list.
 
 For data in a database, write the same checks in SQL: `COUNT(*)`, `COUNT(DISTINCT col)` per column, `COUNT(*) - COUNT(col)` for blanks, `MIN`/`MAX`, and `GROUP BY a HAVING COUNT(DISTINCT b) > 1` to test whether A determines B.
 
@@ -46,7 +50,7 @@ For data in a database, write the same checks in SQL: `COUNT(*)`, `COUNT(DISTINC
 
 Go through the card with the user in this order, and ask only what the data can't answer:
 
-1. **Grain.** "Each row looks like one store on one day. Right?" If no key was found, ask what one row represents. Three-column keys and genuine duplicates both show up as "none found."
+1. **Grain.** "Each row looks like one store on one day. Right?" If the script only found a near-key, say how many rows repeat it and ask whether they're duplicates or whether something else (a division, a version) tells them apart. If nothing close was found, ask what one row represents.
 2. **Measures vs. labels.** Which numeric columns are amounts to add up, and which are IDs or codes that only look like numbers (ZIP codes, product numbers).
 3. **Additivity.** Can each measure be summed across rows, or is it a balance, an average, a rate, or a running total? Summing a balance across days double counts.
 4. **Units.** Currency and whether it's cents, percentage scale, time zone of timestamps.

@@ -43,6 +43,12 @@ python3 -I scripts/cleave.py breaks orders.csv --col order_value --k 4
 python3 -I scripts/cleave.py threshold accounts.csv --driver tenure_days --outcome churned
 ```
 
+If rows come in bunches that share the driver (every round in one event has the same wind, every play in one game the same weather), add `--cluster event` or `--cluster event,round`. The script averages the driver and outcome inside each cluster and shuffles whole clusters, so 7,325 player rounds from 392 event rounds count as 392, not 7,325. Without `--cluster`, rows are treated as independent and the output says so; the p-values then look smaller than they are.
+
+```bash
+python3 -I scripts/cleave.py threshold rounds.csv --driver wind --outcome to_par --cluster event,round
+```
+
 A split has to beat shuffled data (a permutation test) and fit better than a straight line. If the outcome rises steadily, the script says so instead of inventing a cutoff. Each threshold comes with the range where 90% of resamples put it, so a cutoff of 79.5 with a range of 74.5 to 89.5 reads as "somewhere in the high 70s to 80s," not "exactly 79.5."
 
 **Change points over time.** Where a series shifts to a new level and stays there.
@@ -51,7 +57,9 @@ A split has to beat shuffled data (a permutation test) and fit better than a str
 python3 -I scripts/cleave.py changepoints sales.csv --date order_date --value revenue --period week --agg sum
 ```
 
-Same tests as thresholds, against the time index. Periods with no rows are counted and left out. The permutation test assumes periods are independent; when one week strongly predicts the next, p comes out smaller than it should. Say so when the series is sticky.
+Same tests as thresholds, against the time index. Periods with no rows are counted and left out. The permutation test assumes periods are independent; when one period strongly predicts the next (one week to the next, or one season to the next), p comes out smaller than it should; the footer names the period. Say so when the series is sticky. With `--cluster`, each cluster (an event, a store) is collapsed to one value per period first, so one huge event doesn't outweigh ten small ones.
+
+**Group by season, not calendar year, when the data has seasons.** `--period year` cuts at January 1. College football bowl games and playoffs are played in late December and January, so a calendar year puts a season's postseason in the next year's bucket, next to a different season's regular games. A change point "in 2014" may just be where the bowl games moved. The same goes for school years, fiscal years, and any sport whose season crosses New Year's. If there's a season column, make a date from it (for example, the first day of the season) and use that as `--date`, or ask the user which year they mean.
 
 **Clusters across columns.** k-means on z-scored columns, trying k from 2 to 6, scored by silhouette. A good silhouette alone isn't enough: a single smooth, correlated cloud can score 0.45. So the script also clusters featureless data with the same correlations and requires the real data to beat it by 0.1.
 

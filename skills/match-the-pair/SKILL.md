@@ -33,6 +33,7 @@ Before running anything, pin down three things with the user, from the files whe
 
 - **The key.** The column or columns that identify the same thing in both files: invoice ID, account and month, SKU and store. If there isn't a shared key, stop and say so. Matching on amounts or names alone produces false pairs.
 - **The values.** The columns that should agree: amount, units, count.
+- **Which values add up.** A bridge only means something for additive columns: money, units, counts. Rates, ratings, averages, shares, and model coefficients don't add to a meaningful total, so pass them with `--no-sum`. They're still compared key by key against the tolerance, in their own section, but they stay out of the bridge.
 - **The tolerance.** How far apart two values can be and still count as the same. Cents of rounding on currency is common; zero for counts. Ask rather than pick.
 
 Also check the grain. If one file has a row per invoice and the other a row per invoice line, roll up the finer one first and say so.
@@ -44,13 +45,17 @@ python3 -I scripts/reconcile.py left.csv right.csv --key invoice_id --value amou
 python3 -I scripts/reconcile.py billing.csv warehouse.csv --key account --key month \
     --value revenue --value units --tolerance 0.01 \
     --left-name billing --right-name warehouse --out recon/
+python3 -I scripts/reconcile.py model_old.csv model_new.csv --key term \
+    --value estimate --value r2 --no-sum estimate,r2 --tolerance 0.0005
 ```
 
-The script path is relative to this skill's directory. Use `--right-key` and `--right-value` when the second file names its columns differently. `--out` writes `only_left.csv`, `only_right.csv`, and `differences.csv` for the user to work through.
+The script path is relative to this skill's directory. Use `--right-key` and `--right-value` when the second file names its columns differently. `--key`, `--value`, `--right-key`, `--right-value`, and `--no-sum` all take a comma list or repeat (`--value revenue,units` is the same as `--value revenue --value units`). `--out` writes `only_left.csv`, `only_right.csv`, and `differences.csv` for the user to work through.
 
 The script also:
 
-- Sums rows that share a key within one file, and reports how many keys that affected.
+- Sums rows that share a key within one file, and reports how many keys that affected. `--no-sum` columns are never added up: when copies of a key agree, that value is used, and when they disagree, the key is flagged and left out of that column's comparison.
+- Warns when a column in the bridge looks non-additive: its values are all between 0 and 1, its name says rate, pct, share, rating, avg, coef, or ssa, or the keys look like model terms (an `Intercept` or `R²` row). A bridge on those columns closes, but the total means nothing. Rerun with `--no-sum`, or, if the column really is a quantity, with `--roles col=measure` to say so.
+- Prints IDs and whole numbers in full, never in scientific notation.
 - Counts blank and unreadable values per column, per file.
 - With normalization off, counts how many unmatched keys would match if it were on, without applying it. If that number is large, show it to the user and ask before rerunning with `--normalize-keys case,space,zeros` (or only the modes that apply).
 - Exits non-zero if any bridge fails to close.
@@ -72,6 +77,8 @@ left total
 + unexplained remainder
 = right total
 ```
+
+Columns passed with `--no-sum` get a "Compared, not bridged" section instead: how many keys in both files match within the tolerance, how many don't, the largest difference, and how many keys couldn't be compared because their copies disagree.
 
 The remainder should be zero. If it isn't, something in the setup is wrong (a value column that isn't numeric, a key that changed type), and the bridge can't be reported until that's found.
 
